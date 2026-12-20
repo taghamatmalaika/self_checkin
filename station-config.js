@@ -1,2 +1,1 @@
-// Replace only this URL after deploying Cloudflare Worker. No keys here.
-window.TGM_WORKER_URL = "";
+window.TGM_WORKER_URL = "https://tgm-attendance-api.taghamatmalaika.workers.dev";
