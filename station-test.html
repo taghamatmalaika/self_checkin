@@ -318,10 +318,7 @@
           </button>
         </div>
         <button id="retryCamera" class="registration-button" type="button" hidden onclick="initializeScanner()">Start / retry camera</button>
-        <div id="connectPanel" hidden>
-          <input id="stationKeyInput" type="password" autocomplete="off" placeholder="Station access key" aria-label="Station access key" style="max-width:100%;width:230px;padding:9px;margin-top:8px;border:1px solid #d1d5db;border-radius:8px">
-          <button id="connectButton" class="registration-button" type="button" onclick="connectStation()">Connect station</button>
-        </div>
+        <button id="connectButton" class="registration-button" type="button" hidden onclick="connectStation()">Retry connection</button>
         <button id="registrationButton" class="registration-button" type="button" onclick="showRegistrationQr()">
           New member? Register here
         </button>
@@ -366,14 +363,14 @@
     const SERVICE_KEY = params.get("service") || "";
     const SERVICE_TITLE = Object.hasOwn(SERVICES, SERVICE_KEY) ? SERVICES[SERVICE_KEY] : "";
     const LIVE_MODE = params.get("mode") === "live";
-    let stationKey = "";
     let connected = false;
+    let connecting = false;
+    let connectionMessage = "Connecting to attendance system...";
     document.getElementById("serviceHeading").textContent = SERVICE_TITLE || "Invalid service";
     document.getElementById("welcomeService").textContent = SERVICE_TITLE;
     document.getElementById("stationMode").textContent = LIVE_MODE
       ? "Connected mode — attendance may be recorded" : "Camera test — no attendance recorded";
-    document.getElementById("connectPanel").hidden = !LIVE_MODE;
-    document.getElementById("backLink").href = "menu-test.html" + (LIVE_MODE ? "?mode=live" : "");
+    document.getElementById("backLink").href = LIVE_MODE ? "index.html" : "menu-test.html";
     async function callApi(action, value) {
       const endpoint = new URL(window.TGM_WORKER_URL || "");
       if (endpoint.protocol !== "https:") throw new Error("HTTPS worker required");
@@ -382,34 +379,37 @@
       try {
         const response = await fetch(endpoint.href, {
           method: "POST", cache: "no-store", credentials: "omit",
-          headers: {"Content-Type": "application/json", "Authorization": "Bearer " + stationKey},
+          headers: {"Content-Type": "application/json"},
           body: JSON.stringify({action, serviceKey: SERVICE_KEY, scannedValue: value}),
           signal: controller.signal
         });
-        if (!response.ok) throw new Error(response.status === 401 ? "Station key rejected" : "Connection failed");
+        if (!response.ok) throw new Error("Connection failed");
         return await response.json();
       } finally { clearTimeout(timer); }
     }
     async function connectStation() {
-      if (isProcessing || !SERVICE_TITLE) return;
-      const input = document.getElementById("stationKeyInput");
-      const key = input.value.trim();
-      if (!key) { setStatus("Enter the station access key", "status-error"); return; }
-      stationKey = key;
-      input.value = "";
+      if (!LIVE_MODE || isProcessing || !SERVICE_TITLE || connecting) return;
+      connecting = true;
       connected = false;
       const btn = document.getElementById("connectButton");
+      btn.hidden = true;
       btn.disabled = true;
+      connectionMessage = "Connecting to attendance system...";
+      setStatus(connectionMessage, "status-processing");
       try {
         const result = await callApi("ping");
         if (!result.success || result.status !== "ready") throw new Error("Server not ready");
         connected = true;
-        setStatus("Connected — ready to scan", "status-success");
-        document.getElementById("connectPanel").hidden = true;
+        connectionMessage = "Connected — ready to scan";
+        setStatus(connectionMessage, "status-success");
       } catch (_) {
-        stationKey = "";
-        setStatus("Connection failed — check station key and setup", "status-error");
-      } finally { btn.disabled = false; }
+        connectionMessage = "Connection failed — retry connection";
+        setStatus(connectionMessage, "status-error");
+        btn.hidden = false;
+      } finally {
+        connecting = false;
+        btn.disabled = false;
+      }
     }
 
     const RESET_DELAY = 5000;
@@ -622,10 +622,7 @@
 
 
     async function handleScanSuccess(decodedText) {
-      if (!SERVICE_TITLE || (LIVE_MODE && !connected)) {
-        setStatus("Connect station before scanning", "status-error");
-        return;
-      }
+      if (!SERVICE_TITLE || (LIVE_MODE && !connected)) return;
       const now = Date.now();
 
       if (
@@ -826,7 +823,11 @@
       welcomeLine.textContent = "Welcome to";
       welcomeService.textContent = SERVICE_TITLE;
 
-      setStatus(LIVE_MODE && !connected ? "Connect station before scanning" : "Ready to Scan", "");
+      if (LIVE_MODE && !connected) {
+        setStatus(connectionMessage, connecting ? "status-processing" : "status-error");
+      } else {
+        setStatus("Ready to Scan", "");
+      }
       hideMemberImage();
     }
 
@@ -841,9 +842,13 @@
     }
 
 
-    window.addEventListener("load", function() {
-      if (SERVICE_TITLE) initializeScanner();
-      else setStatus("Select a valid activity from the menu", "status-error");
+    window.addEventListener("load", async function() {
+      if (!SERVICE_TITLE) {
+        setStatus("Select a valid activity from the menu", "status-error");
+        return;
+      }
+      if (LIVE_MODE) await connectStation();
+      await initializeScanner();
     });
   </script>
 </body>
